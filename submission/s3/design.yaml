@@ -1,13 +1,13 @@
-# AI-assisted design draft. Throughput and latency budgets below are assumptions,
+# Configuration aligned with the student's DESIGN.md. Capacity budgets are assumptions,
 # except the exact measurements under evidence. No serving deployment has been measured.
 app:
   name: "LogiX-VN: phân loại ảnh kiện hàng cho 100 trạm"
   one_line: "Nhân viên gửi một ảnh mỗi request; API kiểm tra ảnh rồi gọi GPU để trả nhãn, dùng ResNet-18 của lab làm mô hình thử nghiệm."
 load:
   peak_rps: 100
-  peak_to_avg: 5
+  peak_to_avg: 4
   slo_p95_ms: 200
-  assumption_why: "Mở rộng từ 1 lên 100 trạm, mỗi trạm tối đa 1 ảnh/giây; giả định 4 giờ/ngày ở 100 request/s và 20 giờ ở 4 request/s, trung bình 20 request/s. Đây là kịch bản thiết kế, chưa phải lưu lượng thực."
+  assumption_why: "100 trạm, mỗi trạm tối đa 1 ảnh/giây; giả định peak/average = 4, trung bình 25 request/s và phục vụ 24 giờ/ngày, tương đương 2160000 request/ngày. Đây là kịch bản thiết kế, chưa phải lưu lượng thực."
 
 tiers:
   - name: parcel-api
@@ -18,28 +18,28 @@ tiers:
     target_util: 0.7
     replicas_peak: 2
     replicas_min: 1
-    latency_s: 0.03
-    in_flight: 3
-    cold_start_s: 5
-    scale_signal: concurrency
+    latency_s: 0.02
+    in_flight: 2
+    cold_start_s: 1
+    scale_signal: cpu
     gpu: {type: none, per_replica: 0, sharing: none}
-    capacity_basis: "Giả định 100 request/s mỗi API replica và 30 ms trung bình; cần load test HTTP, giải mã ảnh và giới hạn concurrency để xác nhận."
+    capacity_basis: "Giả định 100 request/s mỗi API replica và 20 ms trung bình; cần load test HTTP và tiền xử lý, không suy ra từ workload S2."
   - name: parcel-gpu
     kind: Deployment
     bound: gpu
     load_share: 1.0
-    per_replica_rps: 100
+    per_replica_rps: 259.918536176425
     target_util: 0.7
-    replicas_peak: 2
+    replicas_peak: 1
     replicas_min: 1
     latency_s: 0.05
     in_flight: 5
-    cold_start_s: 60
-    scale_signal: queue_depth
+    cold_start_s: 0.321164207000038
+    scale_signal: none
     gpu: {type: NVIDIA-T4, per_replica: 1, sharing: dedicated}
-    capacity_basis: "Giả định phục vụ 100 request/s mỗi T4, thấp hơn benchmark 2599.185 ảnh/s theo batch 64; request đơn, batching timeout và runtime Triton phải được đo lại."
-    latency_basis: "50 ms trung bình là ngân sách thiết kế, không suy ra từ p95 benchmark; thời gian gom batch dự kiến giới hạn 5 ms."
-    cold_start_basis: "60 s là dự phòng cho pod, image và model; 0.321 s của S1 chỉ đo trong môi trường benchmark đã sẵn sàng."
+    capacity_basis: "Giả định bằng 10% throughput S1, chưa phải số đo online; cần đạt ít nhất 142.86 request/s để một GPU phục vụ peak ở target utilization 70%."
+    latency_basis: "50 ms trung bình là giả định; batch tối đa 64 và thời gian gom tối đa 10 ms cần được cấu hình trong model repository và kiểm chứng."
+    cold_start_basis: "Lấy đúng S1; chưa bao gồm scheduling, pull image và readiness nên chưa đủ để dự trù phục hồi pod thực tế."
 
 evidence:
   from_s1:
@@ -51,15 +51,15 @@ evidence:
 
 cost:
   # GPU component only; CPU, RAM, cluster, storage, network and tax are excluded.
-  # Reference list price: https://cloud.google.com/products/compute/gpus-pricing?hl=en
-  gpu_hour_usd: 0.35
+  # Hypothetical unit price chosen in DESIGN.md, not a provider quote.
+  gpu_hour_usd: 0.50
   gpu_hours_per_day_min: 24
-  gpu_hours_per_day_peak: 48
-  gpu_hours_per_day_planned: 28
-  planned_gpu_usd_per_day: 9.8
-  requests_per_day: 1728000
-  usd_per_1k_requests: 0.005671296296296297
-  assumption_why: "1 GPU trong 20 giờ và 2 GPU trong 4 giờ cao điểm; giá tham chiếu 0.35 USD/GPU-giờ, chưa phải báo giá đầy đủ cho một vùng cloud cụ thể."
+  gpu_hours_per_day_peak: 24
+  gpu_hours_per_day_planned: 24
+  planned_gpu_usd_per_day: 12
+  requests_per_day: 2160000
+  usd_per_1k_requests: 0.005555555555555556
+  assumption_why: "1 GPU chạy 24/7 với giá giả định 0.50 USD/GPU-giờ; chỉ tính thành phần GPU và giả định mọi request được phục vụ."
 
 failure_modes:
   - what: "Pod GPU OOM hoặc model chưa load xong trong ca phân loại"
@@ -67,14 +67,15 @@ failure_modes:
     respond: "Loại pod khỏi Service, giảm batch và phục hồi model đã kiểm chứng; nếu hết replica Ready thì báo trạm chuyển sang quy trình thủ công."
   - what: "Ảnh đến dồn dập làm thời gian chờ vượt ngân sách phản hồi"
     detect: "Theo dõi queue depth, tuổi request lâu nhất và p95 từ API đến kết quả."
-    respond: "Scale theo hàng đợi, giữ worker ấm trước ca; giới hạn hàng đợi và trả lỗi thử lại khi không còn đủ ngân sách 200 ms."
+    respond: "Giới hạn hàng đợi, trả 429 khi đầy và cảnh báo để đánh giá tăng capacity; thiết kế cơ sở giữ một GPU, chưa cấu hình GPU autoscaling."
   - what: "Camera gửi ảnh hỏng hoặc ảnh không đúng phân bố dữ liệu đã huấn luyện"
     detect: "Tỷ lệ giải mã ảnh lỗi, phân bố nhãn và tỷ lệ dự đoán độ tin cậy thấp tăng."
     respond: "Kiểm tra kích thước và định dạng đầu vào, yêu cầu chụp lại hoặc đưa kiện sang kiểm tra thủ công; thu thập mẫu có kiểm duyệt để đánh giá model."
 
 planning_notes:
   - "ResNet-18 trên CIFAR-10 trong lab là proxy; chưa xác nhận độ chính xác trên ảnh kiện hàng thật."
-  - "Little dùng thời gian trung bình: API 100*0.03=3, GPU 100*0.05=5 request đang xử lý; SLO p95 đầu-cuối phải đo riêng."
-  - "Trong 60 s cold start có thể đến 100*60=6000 request; giữ toàn bộ số đó sẽ vi phạm SLO 200 ms, nên phải prewarm hoặc áp dụng admission control."
+  - "Little dùng thời gian trung bình: API 100*0.02=2, GPU 100*0.05=5 request đang xử lý; SLO p95 đầu-cuối phải đo riêng."
+  - "Headroom theo cold start benchmark là 100*0.321164207000038 = 32.1164207000038 request; cần đo cold start pod đầy đủ trước khi dùng cho kế hoạch vận hành."
   - "p95 chờ 2 s của mô phỏng S2 minh họa lợi ích của queue signal; chưa đáp ứng SLO 200 ms của thiết kế này."
-  - "4 manifest chỉ mô tả tầng GPU; cần GPU device plugin, storage RWX, model repository đã xuất và kiểm chứng, Prometheus và custom metrics adapter khi triển khai."
+  - "4 file manifest chứa hai Deployment, hai Service, HPA API và PVC; cần GPU device plugin, storage RWX, model repository đã kiểm chứng, image API và Metrics Server."
+  - "GPU min=peak=1 không có dự phòng nóng; rollout hoặc GPU hỏng có thể gây gián đoạn, cần 503/backpressure và quy trình phục hồi."
