@@ -24,9 +24,10 @@ from PIL import Image
 
 from lab.common import DATA
 
+
 IMAGE_SIZE = 64          # the camera crop size used at the sorting station
 BATCH_SIZE = 16
-INFER_BATCH = 16
+INFER_BATCH = 64
 NUM_WORKERS = 0
 MEAN, STD = (0.491, 0.482, 0.447), (0.247, 0.243, 0.262)
 
@@ -62,7 +63,6 @@ def infer_loader():
     return torch.utils.data.DataLoader(ParcelImages("test"), batch_size=INFER_BATCH,
                                        shuffle=False, num_workers=NUM_WORKERS)
 
-
 def train_one_epoch(model, opt, loader, device) -> list[float]:
     model.train()
     losses = []
@@ -77,11 +77,15 @@ def train_one_epoch(model, opt, loader, device) -> list[float]:
             print(f"  step {step:4d}  loss {np.mean(losses[-100:]):.3f}")
     return losses
 
-
 def prepare_for_inference(model, device):
-    return model.to(device).eval()
+    return model.to(
+        device=device,
+        memory_format=torch.channels_last
+    ).eval()
 
 
 @torch.no_grad()
 def infer_step(model, x):
-    return model(x)
+    x = x.contiguous(memory_format=torch.channels_last)
+    with torch.autocast(device_type="cuda", dtype=torch.float16):
+        return model(x)

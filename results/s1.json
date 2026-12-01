@@ -1,0 +1,11 @@
+{
+  "source": "bench_workers0_amp_cl.json",
+  "gpu": "Tesla T4",
+  "valid": true,
+  "X_gpu_img_s": 2599.18536176425,
+  "batch": 64,
+  "p50_ms": 3.625079500125139,
+  "p95_ms": 6.443878100208167,
+  "T_cold_s": 0.321164207000038,
+  "time": 1796137118.6385317
+}
