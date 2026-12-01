@@ -1,0 +1,28 @@
+# Requires Prometheus scraping Triton and an adapter exposing this gauge per pod
+# through custom.metrics.k8s.io, aggregated over the selected model/version.
+# Queue target and windows are design assumptions, not the measured S2 policy.
+# https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: parcel-gpu
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: parcel-gpu
+  minReplicas: 1
+  maxReplicas: 4
+  metrics:
+    - type: Pods
+      pods:
+        metric:
+          name: nv_inference_pending_request_count
+        target:
+          type: AverageValue
+          averageValue: "5"
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 0
+    scaleDown:
+      stabilizationWindowSeconds: 60

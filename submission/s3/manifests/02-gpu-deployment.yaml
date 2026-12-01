@@ -1,0 +1,58 @@
+# Design manifest, not deployed. Assumes a T4 node pool and NVIDIA device plugin.
+# Triton is a serving proposal; validate the exported model against the S1 checkpoint.
+# Sources: https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/
+# https://docs.nvidia.com/deeplearning/triton-inference-server/release-notes/rel-25-02.html
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: parcel-gpu
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: parcel-gpu
+  template:
+    metadata:
+      labels:
+        app: parcel-gpu
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: triton
+          image: nvcr.io/nvidia/tritonserver:25.02-py3
+          args:
+            - tritonserver
+            - --model-repository=/models
+            - --model-control-mode=explicit
+            - --load-model=parcel_resnet18
+            - --strict-readiness=true
+          ports:
+            - {name: http, containerPort: 8000}
+            - {name: grpc, containerPort: 8001}
+            - {name: metrics, containerPort: 8002}
+          resources:
+            requests: {cpu: "1", memory: 4Gi}
+            limits: {cpu: "2", memory: 8Gi, nvidia.com/gpu: 1}
+          startupProbe:
+            httpGet: {path: /v2/models/parcel_resnet18/ready, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /v2/models/parcel_resnet18/ready, port: http}
+            periodSeconds: 2
+            failureThreshold: 1
+          livenessProbe:
+            httpGet: {path: /v2/health/live, port: http}
+            periodSeconds: 10
+            failureThreshold: 3
+          volumeMounts:
+            - {name: models, mountPath: /models, readOnly: true}
+      volumes:
+        - name: models
+          persistentVolumeClaim:
+            claimName: parcel-models

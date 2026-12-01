@@ -1,0 +1,12 @@
+# Design manifest: the cluster must have an RWX-capable provisioner.
+# Populate parcel_resnet18/config.pbtxt and its versioned model artifact before use.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: parcel-models
+spec:
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 5Gi
